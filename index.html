@@ -314,15 +314,15 @@ async function gemImage(prompt){const j=await gem(S.misc.settings.mImg,{contents
   const d=p.inlineData||p.inline_data;const url='data:'+(d.mimeType||d.mime_type||'image/png')+';base64,'+d.data;if(!okImg(url))throw {code:'noimg',message:'画像の形式が不明です'};return url}
 /* ---------- speech ---------- */
 let voices=[];
-function loadVoices(){if(!('speechSynthesis' in window))return;voices=speechSynthesis.getVoices().filter(v=>/^pt/i.test(v.lang)).sort((a,b)=>(/BR/i.test(b.lang)?1:0)-(/BR/i.test(a.lang)?1:0));fillEngines()}
+function loadVoices(){if(!('speechSynthesis' in window))return;const vs=v=>(/BR/i.test(v.lang)?4:0)+(/google/i.test(v.name)?3:0)+(/premium|プレミアム|enhanced|拡張|natural|neural/i.test(v.name+' '+v.voiceURI)?2:0)+(v.localService===false?1:0);voices=speechSynthesis.getVoices().filter(v=>/^pt/i.test(v.lang)).sort((a,b)=>vs(b)-vs(a));fillEngines()}
 if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
-function fillEngines(){const o=[];voices.forEach((v,i)=>o.push(['web:'+i,'端末の声：'+v.name+'（'+v.lang+'）']));if(!o.length)o.push(['none','読み上げ不可']);
+function fillEngines(){const o=[];voices.forEach((v,i)=>o.push(['web:'+i,'端末の声：'+v.name+'（'+v.lang+'）']));o.forEach((x,i)=>{x[0]='web:'+voices[i].name});if(!o.length)o.push(['none','読み上げ不可']);
   const cur=S.misc.settings.engine;$('eng').innerHTML=o.map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');
-  $('eng').value=o.some(x=>x[0]===cur)?cur:o[0][0];$('voiceNote').textContent=o[0][0]==='none'?'この端末ではポルトガル語の読み上げ音声が見つかりません。iPhoneは「設定＞アクセシビリティ＞読み上げコンテンツ＞声」でポルトガル語（ブラジル）を追加すると使えます。':''}
+  $('eng').value=o.some(x=>x[0]===cur)?cur:o[0][0];$('eng').title='';$('voiceNote').textContent=o[0][0]==='none'?'この端末ではポルトガル語の読み上げ音声が見つかりません。iPhoneは「設定＞アクセシビリティ＞読み上げコンテンツ＞声」でポルトガル語（ブラジル）を追加すると使えます。':''}
 function engine(){const e=$('eng').value||'none';return e}
 let playTok=0;
 function speak(text,rate){const r=rate||S.misc.settings.rate;const e=engine();
-  if(e.startsWith('web:')&&'speechSynthesis' in window)return new Promise(res=>{const u=new SpeechSynthesisUtterance(text);u.lang='pt-BR';u.rate=r;const v=voices[+e.slice(4)];if(v)u.voice=v;u.onend=res;u.onerror=res;speechSynthesis.speak(u)});
+  if(e.startsWith('web:')&&'speechSynthesis' in window)return new Promise(res=>{const u=new SpeechSynthesisUtterance(text);u.lang='pt-BR';u.rate=r;const v=voices.find(x=>x.name===e.slice(4));if(v)u.voice=v;u.onend=res;u.onerror=res;speechSynthesis.speak(u)});
   return Promise.resolve()}
 function stopSpeak(){playTok++;if('speechSynthesis' in window)speechSynthesis.cancel()}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
