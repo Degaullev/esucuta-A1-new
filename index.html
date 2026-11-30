@@ -225,6 +225,14 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
     <label for="eng">読み上げ</label><select id="eng"></select>
     <label for="rate">速さ <span id="rateV"></span></label><input type="range" id="rate" min="0.7" max="1.3" step="0.05">
     <button id="testVoice" style="margin-top:10px">試しに聞く</button>
+    <div class="box" id="gvBox">
+      <h3>Geminiの声</h3>
+      <p class="mut" style="margin-top:0">文ごとにGeminiで1回だけ音声を作り、この端末に保存します。作った文は「読み上げ」で「Geminiの声」を選ぶと使われ、まだ作っていない文は端末の声で読みます。音声は端末ごとに作る必要があります。</p>
+      <label for="gvVoice">声の種類</label><select id="gvVoice"><option>Kore</option><option>Puck</option><option>Charon</option><option>Fenrir</option><option>Leda</option><option>Orus</option><option>Aoede</option><option>Zephyr</option><option>Callirrhoe</option><option>Autonoe</option><option>Enceladus</option><option>Iapetus</option><option>Umbriel</option><option>Algieba</option><option>Despina</option><option>Erinome</option><option>Algenib</option><option>Rasalgethi</option><option>Laomedeia</option><option>Achernar</option><option>Alnilam</option><option>Schedar</option><option>Gacrux</option><option>Pulcherrima</option><option>Achird</option><option>Zubenelgenubi</option><option>Vindemiatrix</option><option>Sadachbia</option><option>Sadaltager</option><option>Sulafat</option></select>
+      <label for="mTts">音声モデル</label><input id="mTts">
+      <div class="row" style="margin-top:10px"><button id="gvTry">この声で試す</button><button class="pri" id="gvAll">28本すべての音声を作る</button><button id="gvStop" class="hide">止める</button></div>
+      <p class="note" id="gvMsg"></p>
+    </div>
     <p class="note" id="voiceNote"></p>
   </div>
   <div class="box">
@@ -285,7 +293,7 @@ const TOPIC_PT={capoeira:'capoeira: roda, berimbau, treino, mestre, músicas',ma
 const TASKS=['あなたの1日（朝・昼・夜）を書いてください。','カポエイラについて、好きなこと・難しいことを書いてください。','マナウスでやってみたいことを書いてください。','家族か友だちを1人紹介してください。','昨日食べたものを書いてください。','今住んでいる町（釧路）について書いてください。','週末の予定を書いてください。','ブラジルに行く理由を書いてください。'];
 
 /* ---------- state ---------- */
-const blank=()=>({known:{},cards:{},lib:[],misc:{log:{},settings:{rate:0.9,engine:'auto',newPer:10,mText:'gemini-3.8-flash',mLite:'gemini-3.5-flash-lite',mImg:'gemini-3.1-flash-lite-image',autoImg:true,panels:'auto'},at:0,task:0}});
+const blank=()=>({known:{},cards:{},lib:[],misc:{log:{},settings:{rate:0.9,engine:'auto',newPer:10,mText:'gemini-3.8-flash',mLite:'gemini-3.5-flash-lite',mImg:'gemini-3.1-flash-lite-image',autoImg:true,panels:'auto',mTts:'gemini-3.8-flash-tts',gvVoice:'Kore'},at:0,task:0}});
 let S=blank();
 try{const j=localStorage.getItem(LS);if(j){const o=JSON.parse(j);S={...blank(),...o,misc:{...blank().misc,...(o.misc||{}),settings:{...blank().misc.settings,...((o.misc||{}).settings||{})}}}}}catch(e){}
 mergeBuiltin();
@@ -320,15 +328,50 @@ async function gemImage(prompt,ref){const inp=[{text:prompt}];if(okImg(ref)){con
 let voices=[];
 function loadVoices(){if(!('speechSynthesis' in window))return;const vs=v=>(/BR/i.test(v.lang)?4:0)+(/google/i.test(v.name)?3:0)+(/premium|プレミアム|enhanced|拡張|natural|neural/i.test(v.name+' '+v.voiceURI)?2:0)+(v.localService===false?1:0);voices=speechSynthesis.getVoices().filter(v=>/^pt/i.test(v.lang)).sort((a,b)=>vs(b)-vs(a));fillEngines()}
 if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
-function fillEngines(){const o=[];voices.forEach((v,i)=>o.push(['web:'+i,'端末の声：'+v.name+'（'+v.lang+'）']));o.forEach((x,i)=>{x[0]='web:'+voices[i].name});if(!o.length)o.push(['none','読み上げ不可']);
+function fillEngines(){const o=[];voices.forEach((v,i)=>o.push(['web:'+i,'端末の声：'+v.name+'（'+v.lang+'）']));o.forEach((x,i)=>{x[0]='web:'+voices[i].name});if(getKey())o.unshift(['gemini','Geminiの声（作った文だけ。ほかは端末の声）']);if(!o.length)o.push(['none','読み上げ不可']);
   const cur=S.misc.settings.engine;$('eng').innerHTML=o.map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');
   $('eng').value=o.some(x=>x[0]===cur)?cur:o[0][0];$('eng').title='';$('voiceNote').textContent=o[0][0]==='none'?'この端末ではポルトガル語の読み上げ音声が見つかりません。iPhoneは「設定＞アクセシビリティ＞読み上げコンテンツ＞声」でポルトガル語（ブラジル）を追加すると使えます。':''}
 function engine(){const e=$('eng').value||'none';return e}
+/* ---------- Geminiの声 ---------- */
+function hashStr(t){let h=5381;for(let i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))|0;return (h>>>0).toString(36)+t.length}
+function aKey(text){return 'a:'+S.misc.settings.gvVoice+':'+hashStr(text.trim())}
+function b64bytes(b){const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
+function pcmToWav(pcm,rate){const h=new ArrayBuffer(44),v=new DataView(h);const w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+pcm.length,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,pcm.length,true);
+  const o=new Uint8Array(44+pcm.length);o.set(new Uint8Array(h),0);o.set(pcm,44);return o}
+let gvFmt=0;
+async function gemSpeech(text){const st=S.misc.settings;const voice=st.gvVoice||'Kore';
+  const part={text};const styled={text,speech_metadata:{style:'speaking slowly and clearly, like a friendly teacher for beginners'}};
+  const bodies=[
+    {contents:[{role:'user',parts:[styled]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice},languageCode:'pt-BR'}}},
+    {contents:[{role:'user',parts:[part]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}},languageCode:'pt-BR'}}},
+    {contents:[{role:'user',parts:[{text:'Read aloud slowly and clearly in Brazilian Portuguese: '+text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}}];
+  let last;const order=[gvFmt,...[0,1,2].filter(i=>i!==gvFmt)];for(const bi of order){const b=bodies[bi];try{const j=await gem(st.mTts,b);gvFmt=bi;
+      const p=(j?.candidates?.[0]?.content?.parts||[]).find(x=>x.inlineData||x.inline_data);if(!p)throw {code:'noaudio',message:'音声が返ってきませんでした'};
+      const d=p.inlineData||p.inline_data;const mt=String(d.mimeType||d.mime_type||'');const bytes=b64bytes(d.data);
+      if(/wav/i.test(mt)||(bytes[0]===82&&bytes[1]===73&&bytes[2]===70&&bytes[3]===70))return bytes;
+      const rm=mt.match(/rate=(\d+)/);return pcmToWav(bytes,rm?+rm[1]:24000)}
+    catch(e){last=e;if(!(e&&e.code==='http_400'))throw e}}
+  throw last}
+let gvAudio=null;
+function playBlob(b,rate){return new Promise(res=>{const u=URL.createObjectURL(b);const a=new Audio(u);gvAudio=a;a.playbackRate=Math.max(0.5,(rate||1)/0.9);try{a.preservesPitch=true}catch(e){}
+  const done=()=>{URL.revokeObjectURL(u);if(gvAudio===a)gvAudio=null;res()};a.onended=done;a.onerror=done;a.play().catch(done)})}
+const gv={run:false};
+async function aPut(text,bytes){await idb.set(aKey(text),{type:'audio/wav',buf:bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)})}
+async function aGet(text){const o=await idb.get(aKey(text));return o&&o.buf?new Blob([o.buf],{type:o.type||'audio/wav'}):null}
+async function gvMake(texts,msg){gv.run=true;$('gvStop').classList.remove('hide');let made=0,skip=0;
+  try{for(let i=0;i<texts.length;i++){if(!gv.run)break;const t=texts[i];if(await aGet(t)){skip++;continue}
+      msg('音声を作っています（'+(i+1)+'/'+texts.length+'）…');let tries=0;
+      for(;;){try{await aPut(t,await gemSpeech(t));made++;break}catch(e){if(e&&e.code==='rate_limited'&&tries<3&&gv.run){tries++;msg('混んでいるので待っています（'+(i+1)+'/'+texts.length+'）…');await wait(20000*tries);continue}throw e}}}
+    msg(gv.run?'できました（新しく'+made+'文、作成済み'+skip+'文）。':'止めました（新しく'+made+'文）。')}
+  catch(e){msg('止まりました（新しく'+made+'文）：'+errMsg(e))}
+  finally{gv.run=false;$('gvStop').classList.add('hide')}}
 let playTok=0;
-function speak(text,rate){const r=rate||S.misc.settings.rate;const e=engine();
+function speak(text,rate){const r=rate||S.misc.settings.rate;let e=engine();
+  if(e==='gemini'){return aGet(text).then(b=>{if(b)return playBlob(b,r);const v=voices[0];if(!v||!('speechSynthesis' in window))return;return new Promise(res=>{const u=new SpeechSynthesisUtterance(text);u.lang='pt-BR';u.rate=r;u.voice=v;u.onend=res;u.onerror=res;speechSynthesis.speak(u)})})}
   if(e.startsWith('web:')&&'speechSynthesis' in window)return new Promise(res=>{const u=new SpeechSynthesisUtterance(text);u.lang='pt-BR';u.rate=r;const v=voices.find(x=>x.name===e.slice(4));if(v)u.voice=v;u.onend=res;u.onerror=res;speechSynthesis.speak(u)});
   return Promise.resolve()}
-function stopSpeak(){playTok++;if('speechSynthesis' in window)speechSynthesis.cancel()}
+function stopSpeak(){playTok++;if(gvAudio){try{gvAudio.pause()}catch(e){}const a=gvAudio;gvAudio=null;a.onended&&a.onended()}if('speechSynthesis' in window)speechSynthesis.cancel()}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- text utils ---------- */
@@ -514,11 +557,16 @@ function renderHoje(){const l=L();const due=dueCards().length;
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g&&!e.target.closest('nav'))show(g.dataset.go)});
 
 /* ---------- settings ---------- */
-function renderCfg(){const s=S.misc.settings;$('keyState').textContent=getKey()?'保存済み（末尾 '+getKey().slice(-4)+'）':'未設定';$('mText').value=s.mText;$('mLite').value=s.mLite;$('mImg').value=s.mImg;$('autoImg').checked=!!s.autoImg;$('panels').value=s.panels||'auto';$('rate').value=s.rate;$('rateV').textContent='×'+(+s.rate).toFixed(2);$('newPer').value=String(s.newPer);$('knownInfo').textContent=`登録済み：${Object.keys(S.known).length}語`;if(!$('seedBox').value)$('seedBox').value=[...new Set(SEED.split(' ').map(norm))].join(' ')}
-$('keySave').onclick=()=>{const k=$('keyIn').value.trim();if(!k)return;try{localStorage.setItem(KEYLS,k);$('keyIn').value='';$('keyMsg').textContent='保存しました。'}catch(e){$('keyMsg').textContent='保存できませんでした（プライベートブラウズでは保存できないことがあります）。'}pill();renderCfg()};
-$('keyDel').onclick=()=>{try{localStorage.removeItem(KEYLS)}catch(e){}$('keyMsg').textContent='削除しました。';pill();renderCfg()};
+function renderCfg(){const s=S.misc.settings;$('keyState').textContent=getKey()?'保存済み（末尾 '+getKey().slice(-4)+'）':'未設定';$('mText').value=s.mText;$('mLite').value=s.mLite;$('mImg').value=s.mImg;$('autoImg').checked=!!s.autoImg;$('panels').value=s.panels||'auto';$('gvVoice').value=s.gvVoice||'Kore';$('mTts').value=s.mTts||'';$('gvBox').classList.toggle('hide',!getKey());$('rate').value=s.rate;$('rateV').textContent='×'+(+s.rate).toFixed(2);$('newPer').value=String(s.newPer);$('knownInfo').textContent=`登録済み：${Object.keys(S.known).length}語`;if(!$('seedBox').value)$('seedBox').value=[...new Set(SEED.split(' ').map(norm))].join(' ')}
+$('keySave').onclick=()=>{const k=$('keyIn').value.trim();if(!k)return;try{localStorage.setItem(KEYLS,k);$('keyIn').value='';$('keyMsg').textContent='保存しました。'}catch(e){$('keyMsg').textContent='保存できませんでした（プライベートブラウズでは保存できないことがあります）。'}pill();renderCfg();fillEngines()};
+$('keyDel').onclick=()=>{try{localStorage.removeItem(KEYLS)}catch(e){}$('keyMsg').textContent='削除しました。';pill();renderCfg();fillEngines()};
 $('keyTest').onclick=async()=>{$('keyMsg').textContent='確認中…';try{const t=await gemText('Return ONLY JSON {"ok":true,"pt":"Olá! Tudo bem?"}','quick');$('keyMsg').textContent='つながりました：'+String(parseJSON(t).pt||'OK')}catch(e){$('keyMsg').textContent=errMsg(e)}};
 ['mText','mLite','mImg'].forEach(k=>$(k).onchange=()=>{const v=$(k).value.trim();if(v){S.misc.settings[k]=v;save()}});
+$('gvVoice').onchange=()=>{S.misc.settings.gvVoice=$('gvVoice').value;save()};
+$('mTts').onchange=()=>{S.misc.settings.mTts=$('mTts').value.trim()||'gemini-3.8-flash-tts';save()};
+$('gvTry').onclick=async()=>{const t='Oi, tudo bem? Eu moro no Japão e vou morar em Manaus.';$('gvMsg').textContent='作っています…';try{let b=await aGet(t);if(!b){await aPut(t,await gemSpeech(t));b=await aGet(t)}$('gvMsg').textContent='';stopSpeak();await playBlob(b,S.misc.settings.rate)}catch(e){$('gvMsg').textContent=errMsg(e)}};
+$('gvAll').onclick=()=>{if(gv.run)return;const all=[];S.lib.filter(t=>t.src==='claude').forEach(t=>t.sent.forEach(x=>all.push(x.pt)));gvMake(all,m=>$('gvMsg').textContent=m)};
+$('gvStop').onclick=()=>{gv.run=false};
 $('panels').onchange=()=>{S.misc.settings.panels=$('panels').value;save();if(cur)showIllus(cur,0)};
 $('autoImg').onchange=()=>{S.misc.settings.autoImg=$('autoImg').checked;save()};
 $('mList').onclick=async()=>{const o=$('mListOut');const key=getKey();if(!key){o.textContent='先にキーを保存してください。';return}o.textContent='取得中…';
