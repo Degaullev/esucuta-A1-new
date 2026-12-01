@@ -318,7 +318,7 @@ async function gemImage(prompt,ref){const inp=[{text:prompt}];if(okImg(ref)){con
   const d=p.inlineData||p.inline_data;const url='data:'+(d.mimeType||d.mime_type||'image/png')+';base64,'+d.data;if(!okImg(url))throw {code:'noimg',message:'画像の形式が不明です'};return url}
 /* ---------- speech ---------- */
 let voices=[];
-let MAN=null;const AUD={};
+let MAN=null;
 function loadVoices(){if(!('speechSynthesis' in window))return;const vs=v=>(/BR/i.test(v.lang)?4:0)+(/google/i.test(v.name)?3:0)+(/premium|プレミアム|enhanced|拡張|natural|neural/i.test(v.name+' '+v.voiceURI)?2:0)+(v.localService===false?1:0);voices=speechSynthesis.getVoices().filter(v=>/^pt/i.test(v.lang)).sort((a,b)=>vs(b)-vs(a));fillEngines()}
 if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
 function fillEngines(){const o=[];voices.forEach((v,i)=>o.push(['web:'+v.name,'端末の声：'+v.name+'（'+v.lang+'）']));if(MAN)o.unshift(['ms','Microsoftの声：'+String(MAN.voice||'').replace(/^pt-BR-|Neural$/g,'')+'（音声ファイル）']);if(!o.length)o.push(['none','読み上げ不可']);
@@ -328,18 +328,33 @@ function engine(){const e=$('eng').value||'none';return e}
 let playTok=0;
 /* Microsoft (edge-tts) で作った音声ファイル：audio/manifest.json に各文の位置がある */
 if(window.fetch)fetch('audio/manifest.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(m=>{if(!m||!m.seg||!m.files)return;MAN=m;const st=S.misc.settings;if(!st.msSeen){st.msSeen=true;st.engine='ms';save()}fillEngines()}).catch(()=>{});
-function audEl(f){if(!AUD[f]){const a=new Audio('audio/'+f);a.preload='auto';a.preservesPitch=true;a.webkitPreservesPitch=true;AUD[f]=a}return AUD[f]}
+/* 文ごとに、もとの1文ぶんのMP3フレームだけを切り出して再生する（途中へのシークをしない） */
+const msBytes={};let msA=null,msUrl='';
+function msEl(){if(!msA){msA=new Audio();msA.preservesPitch=true;msA.webkitPreservesPitch=true}return msA}
+function msLoad(f){if(!msBytes[f])msBytes[f]=fetch('audio/'+f).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new Uint8Array(b)).catch(e=>{delete msBytes[f];throw e});return msBytes[f]}
+function msPrefetch(t){if(!MAN||!t)return;const f=MAN.files[t.id];if(f)msLoad(f).catch(()=>{});if(MAN.files.words)msLoad(MAN.files.words).catch(()=>{})}
+function mp3Info(u){let i=0;if(u[0]===0x49&&u[1]===0x44&&u[2]===0x33)i=10+((u[6]&127)<<21|(u[7]&127)<<14|(u[8]&127)<<7|(u[9]&127));
+  for(;i+4<=u.length;i++){if(u[i]!==0xFF||(u[i+1]&0xE0)!==0xE0)continue;const ver=(u[i+1]>>3)&3,bri=u[i+2]>>4,sri=(u[i+2]>>2)&3;if(ver===1||bri===0||bri===15||sri===3)continue;
+    const sr=({3:[44100,48000,32000],2:[22050,24000,16000],0:[11025,12000,8000]})[ver][sri];const kb=(ver===3?[0,32,40,48,56,64,80,96,112,128,160,192,224,256,320]:[0,8,16,24,32,40,48,56,64,80,96,112,128,144,160])[bri];
+    const spf=ver===3?1152:576;return {o:i,ln:Math.floor((ver===3?144:72)*kb*1000/sr),fd:spf/sr}}return null}
+function segBlob(u,sg){if(!u.info)u.info=mp3Info(u);const I=u.info;if(!I||!I.ln)return null;const a=I.o+Math.round(sg[1]/I.fd)*I.ln,b=Math.min(u.length,I.o+Math.round(sg[2]/I.fd)*I.ln);if(b<=a)return null;
+  return URL.createObjectURL(new Blob([u.subarray(a,b)],{type:'audio/mpeg'}))}
+function playBlobUrl(url,r){const a=msEl();const tok=playTok;return new Promise(res=>{let done=false,to=0;const fin=ok=>{if(done)return;done=true;clearTimeout(to);a.onended=a.onerror=null;res(ok)};
+  if(msUrl)URL.revokeObjectURL(msUrl);msUrl=url;a.onended=()=>fin(true);a.onerror=()=>fin(false);a.src=url;try{a.playbackRate=Math.max(.5,Math.min(2,r/0.9))}catch(e){}
+  a.play().then(()=>{try{a.playbackRate=Math.max(.5,Math.min(2,r/0.9))}catch(e){}to=setTimeout(()=>fin(true),60000)}).catch(()=>fin(false));
+  const chk=setInterval(()=>{if(done)return clearInterval(chk);if(tok!==playTok){a.pause();clearInterval(chk);fin(true)}},50)})}
 function msSeg(text){if(!MAN)return null;const t=String(text||'').trim();return MAN.seg[t]||MAN.seg[norm(t)]||null}
-function playSeg(sg,r){const f=MAN.files[sg[0]];if(!f)return Promise.resolve(false);const a=audEl(f);const tok=playTok;const st=sg[1],en=sg[2];
-  return new Promise(res=>{let done=false,iv=0,to=0;const fin=ok=>{if(done)return;done=true;clearInterval(iv);clearTimeout(to);if(!a.paused)a.pause();res(ok)};
-    const go=()=>{try{a.playbackRate=Math.max(.5,Math.min(2,r/0.9));a.currentTime=st}catch(e){return fin(false)}
-      a.play().then(()=>{iv=setInterval(()=>{if(tok!==playTok||a.ended||a.currentTime>=en-0.01)fin(true)},15);to=setTimeout(()=>fin(true),((en-st)/Math.max(.5,r/0.9))*1000+4000)}).catch(()=>fin(false))};
-    if(a.readyState>=1)go();else{a.addEventListener('loadedmetadata',go,{once:true});a.addEventListener('error',()=>fin(false),{once:true});a.load()}})}
+function playSeg(sg,r){const f=MAN.files[sg[0]];if(!f)return Promise.resolve(false);
+  const go=u=>{const url=segBlob(u,sg);return url?playBlobUrl(url,r):false};
+  const p=msBytes[f];if(p&&p.done)return Promise.resolve(go(p.done));
+  return msLoad(f).then(u=>{msBytes[f].done=u;return go(u)}).catch(()=>false)}
+/* iPhone：最初のタップで再生用の部品を使える状態にしておく */
+document.addEventListener('pointerdown',function un(){const a=msEl();a.src='data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQgAAAAAAAAAAAAAAA==';a.play().then(()=>a.pause()).catch(()=>{});document.removeEventListener('pointerdown',un)},{once:true});
 function webSpeak(text,r,name){if(!('speechSynthesis' in window))return Promise.resolve();return new Promise(res=>{const u=new SpeechSynthesisUtterance(text);u.lang='pt-BR';u.rate=r;const v=voices.find(x=>x.name===name)||voices[0];if(v)u.voice=v;u.onend=res;u.onerror=res;speechSynthesis.speak(u)})}
 async function speak(text,rate){const r=rate||S.misc.settings.rate;const e=engine();
   if(e==='ms'){const sg=msSeg(text);if(sg&&await playSeg(sg,r))return;return webSpeak(text,r)}
   if(e.startsWith('web:'))return webSpeak(text,r,e.slice(4))}
-function stopSpeak(){playTok++;if('speechSynthesis' in window)speechSynthesis.cancel();Object.values(AUD).forEach(a=>{if(!a.paused)a.pause()})}
+function stopSpeak(){playTok++;if('speechSynthesis' in window)speechSynthesis.cancel();if(msA&&!msA.paused)msA.pause()}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- text utils ---------- */
@@ -388,7 +403,7 @@ function renderLib(){const gf=$('libGroup').value;const L0=S.lib.filter(t=>!gf||
 $('libGroup').onchange=renderLib;
 $('lib').onclick=e=>{const b=e.target.closest('[data-open]');if(b)openText(b.dataset.open)};
 function coverage(t,mk){let tot=0,k=0;t.sent.forEach(s=>{toks(s.pt).forEach((p,i)=>{if(!p.w)return;tot++;const n=norm(p.t);if(mk&&mk.has(n))return;if(S.known[n]||isName(s.pt,i,p.t))k++})});return tot?k/tot*100:0}
-function openText(id){cur=S.lib.find(t=>t.id===id);if(!cur)return;marks=new Set();panel=0;stopSpeak();$('lerHome').classList.add('hide');$('lerText').classList.remove('hide');show('ler');renderReader();window.scrollTo(0,0);autoIllus(cur)}
+function openText(id){cur=S.lib.find(t=>t.id===id);if(!cur)return;marks=new Set();panel=0;stopSpeak();$('lerHome').classList.add('hide');$('lerText').classList.remove('hide');show('ler');renderReader();window.scrollTo(0,0);msPrefetch(cur);autoIllus(cur)}
 async function autoIllus(t){if(!t||t.src!=='claude'||!S.misc.settings.autoImg||!getKey())return;const n=nPanels(t);let miss=false;for(let k=0;k<n;k++)if(!okImg(await idb.get(pKey(t,k))))miss=true;if(miss&&cur===t)makeIllus(t)}
 $('backLib').onclick=()=>{stopSpeak();cur=null;$('lerText').classList.add('hide');$('lerHome').classList.remove('hide');renderLib()};
 function renderReader(){if(!cur)return;$('txtTitle').textContent=cur.title;showIllus(cur);$('imgBtn').classList.toggle('hide',!sample);$('txtMeta').textContent=(cur.titleJa||'')+(cur.src==='own'?'（自分で追加）':'');
